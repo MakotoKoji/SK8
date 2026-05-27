@@ -1,0 +1,378 @@
+DB Name: SK8
+
+-- ============================================================
+-- SK8 DATABASE v2
+-- Changes from v1:
+--   • Dropped Cities table — address info moved directly onto
+--     Customers (raw address + city + province as plain columns)
+--   • Customers now has Address, City, Province columns
+--   • OrderItems renamed to OrderProducts
+--   • UnitPrice in OrderProducts is intentionally kept — it
+--     records the price AT TIME OF PURCHASE. Changing a
+--     product's current price does NOT require touching
+--     OrderProducts. They are separate concerns.
+--   • Added CustomerOrders VIEW for fast order lookups
+--   • Added DeckDesigns table (community deck art)
+--   • Added CustomBuilds table (skateboard configurator saves)
+--   • Added BuildComponents table (parts linked to a build)
+--   • Removed Reviews/Ratings (not needed per project scope)
+-- ============================================================
+
+
+-- ============================================================
+-- TABLE 1: Customers
+-- ============================================================
+
+CREATE TABLE Customers (
+    CustomerID      VARCHAR(10)     PRIMARY KEY,
+    CustomerName    VARCHAR(100)    NOT NULL,
+    Email           VARCHAR(150)    UNIQUE NOT NULL,
+    Phone           VARCHAR(20),
+    Address         VARCHAR(255),           -- raw street address (e.g. "123 Rizal St, Brgy. Poblacion")
+    City            VARCHAR(100),           -- e.g. "Davao City"
+    Province        VARCHAR(100)            -- e.g. "Davao del Sur"
+);
+
+
+-- ============================================================
+-- TABLE 2: Sellers
+-- ============================================================
+
+CREATE TABLE Sellers (
+    SellerID        SERIAL          PRIMARY KEY,
+    SellerName      VARCHAR(100)    NOT NULL,
+    SellerContact   VARCHAR(150),
+    City            VARCHAR(100),
+    Province        VARCHAR(100)
+);
+
+
+-- ============================================================
+-- TABLE 3: Categories
+-- ============================================================
+
+CREATE TABLE Categories (
+    CategoryID      SERIAL          PRIMARY KEY,
+    CategoryName    VARCHAR(100)    NOT NULL UNIQUE,
+    Description     TEXT
+);
+
+
+-- ============================================================
+-- TABLE 4: Products
+-- ============================================================
+
+CREATE TABLE Products (
+    ProductID       VARCHAR(10)     PRIMARY KEY,
+    ProductName     VARCHAR(100)    NOT NULL,
+    CategoryID      INT             NOT NULL,
+    SellerID        INT             NOT NULL,
+    Price           NUMERIC(10,2)   NOT NULL CHECK (Price > 0),
+    StockQuantity   INT             NOT NULL DEFAULT 0,
+
+    CONSTRAINT fk_product_category
+        FOREIGN KEY (CategoryID) REFERENCES Categories(CategoryID),
+    CONSTRAINT fk_product_seller
+        FOREIGN KEY (SellerID)   REFERENCES Sellers(SellerID)
+);
+
+
+-- ============================================================
+-- TABLE 5: PaymentMethods
+-- ============================================================
+
+CREATE TABLE PaymentMethods (
+    PaymentMethodID SERIAL          PRIMARY KEY,
+    MethodName      VARCHAR(50)     NOT NULL UNIQUE
+);
+
+
+-- ============================================================
+-- TABLE 6: Orders
+-- ============================================================
+
+CREATE TABLE Orders (
+    OrderID         VARCHAR(10)     PRIMARY KEY,
+    CustomerID      VARCHAR(10)     NOT NULL,
+    OrderDate       DATE            NOT NULL DEFAULT CURRENT_DATE,
+    PaymentMethodID INT             NOT NULL,
+    -- Shipping snapshot: copied from customer at time of order
+    -- so the order record stays accurate even if customer updates address later
+    ShippingAddress VARCHAR(255),
+    ShippingCity    VARCHAR(100),
+    ShippingProvince VARCHAR(100),
+
+    CONSTRAINT fk_order_customer
+        FOREIGN KEY (CustomerID)      REFERENCES Customers(CustomerID),
+    CONSTRAINT fk_order_payment
+        FOREIGN KEY (PaymentMethodID) REFERENCES PaymentMethods(PaymentMethodID)
+);
+
+
+-- ============================================================
+-- TABLE 7: OrderProducts  (was OrderItems)
+--
+-- WHY UnitPrice exists here:
+--   Products.Price = the CURRENT selling price (you change this freely)
+--   OrderProducts.UnitPrice = price locked at time of purchase
+--   These are two different facts. You never need to update
+--   UnitPrice when you change a product price.
+-- ============================================================
+
+CREATE TABLE OrderProducts (
+    OrderID         VARCHAR(10)     NOT NULL,
+    ProductID       VARCHAR(10)     NOT NULL,
+    Quantity        INT             NOT NULL CHECK (Quantity > 0),
+    UnitPrice       NUMERIC(10,2)   NOT NULL, -- price at time of purchase — do NOT update this
+
+    PRIMARY KEY (OrderID, ProductID),
+
+    CONSTRAINT fk_orderproduct_order
+        FOREIGN KEY (OrderID)   REFERENCES Orders(OrderID),
+    CONSTRAINT fk_orderproduct_product
+        FOREIGN KEY (ProductID) REFERENCES Products(ProductID)
+);
+
+
+-- ============================================================
+-- VIEW: CustomerOrders
+-- Lets you query a customer's full order history in one join
+-- instead of chaining Customer → Orders → OrderProducts
+--
+-- Usage:
+--   SELECT * FROM CustomerOrders WHERE CustomerID = 'C001';
+--   SELECT * FROM CustomerOrders WHERE CustomerName = 'Juan Dela Cruz';
+-- ============================================================
+
+CREATE VIEW CustomerOrders AS
+SELECT
+    c.CustomerID,
+    c.CustomerName,
+    c.Email,
+    c.Phone,
+    o.OrderID,
+    o.OrderDate,
+    pm.MethodName           AS PaymentMethod,
+    op.ProductID,
+    p.ProductName,
+    op.Quantity,
+    op.UnitPrice,
+    (op.Quantity * op.UnitPrice) AS LineTotal
+FROM Customers c
+JOIN Orders       o  ON c.CustomerID  = o.CustomerID
+JOIN PaymentMethods pm ON o.PaymentMethodID = pm.PaymentMethodID
+JOIN OrderProducts op ON o.OrderID    = op.OrderID
+JOIN Products      p  ON op.ProductID = p.ProductID;
+
+
+-- ============================================================
+-- TABLE 8: DeckDesigns
+-- Community-uploaded deck artwork shown in Browse & Customize
+-- These are designs/graphics, not physical products.
+-- A design can be applied to a CustomBuild (see below).
+-- ============================================================
+
+CREATE TABLE DeckDesigns (
+    DesignID        SERIAL          PRIMARY KEY,
+    DesignName      VARCHAR(100)    NOT NULL,
+    CreatorUsername VARCHAR(100)    NOT NULL,   -- display handle (e.g. "Ralph_Rondubs12")
+    ImagePath       VARCHAR(255),               -- path/URL to the deck graphic
+    Tags            VARCHAR(255),               -- comma-separated tags e.g. "skull,art,dark"
+    Rating          NUMERIC(2,1)    DEFAULT 0.0 CHECK (Rating >= 0 AND Rating <= 5),
+    IsPublic        BOOLEAN         NOT NULL DEFAULT TRUE,
+    CreatedAt       TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+
+-- ============================================================
+-- TABLE 9: CustomBuilds
+-- Saves a customer's board configuration from the Customize page.
+-- A build can be added to cart/ordered as a single unit.
+-- ============================================================
+
+CREATE TABLE CustomBuilds (
+    BuildID         SERIAL          PRIMARY KEY,
+    CustomerID      VARCHAR(10)     NOT NULL,
+    BuildName       VARCHAR(100),               -- optional name the customer gives their build
+    -- Deck config
+    BoardShape      VARCHAR(50)     NOT NULL,   -- 'Classic','Popsicle','Cruiser','Old School'
+    BoardSize       NUMERIC(4,3)    NOT NULL,   -- e.g. 8.0, 8.25, 8.5
+    WoodColor       VARCHAR(30)     NOT NULL,   -- hex or label e.g. '#D4A96A' / 'Natural'
+    DesignID        INT,                        -- FK to DeckDesigns (NULL = no design / plain)
+    -- Truck config
+    TruckFinish     VARCHAR(30)     NOT NULL,   -- 'Silver','Black','Gold','Raw'
+    TruckSize       VARCHAR(10)     NOT NULL,   -- '5.0"','5.25"','5.5"'
+    -- Wheel config
+    WheelSize       INT             NOT NULL,   -- diameter in mm: 50,52,54,56,58,60
+    -- Pricing snapshot at time of build
+    BuildPrice      NUMERIC(10,2),              -- computed total when build is saved
+    CreatedAt       TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_build_customer
+        FOREIGN KEY (CustomerID) REFERENCES Customers(CustomerID),
+    CONSTRAINT fk_build_design
+        FOREIGN KEY (DesignID)   REFERENCES DeckDesigns(DesignID),
+    CONSTRAINT chk_board_shape
+        CHECK (BoardShape IN ('Classic','Popsicle','Cruiser','Old School')),
+    CONSTRAINT chk_wheel_size
+        CHECK (WheelSize IN (50,52,54,56,58,60))
+);
+
+
+-- ============================================================
+-- TABLE 10: BuildComponents
+-- Links a CustomBuild to the actual Products used in it
+-- (deck product, truck product, wheel product, etc.)
+-- Allows order fulfillment to know which physical SKUs to ship.
+-- ============================================================
+
+CREATE TABLE BuildComponents (
+    BuildID         INT             NOT NULL,
+    ProductID       VARCHAR(10)     NOT NULL,
+    ComponentRole   VARCHAR(30)     NOT NULL,   -- 'Deck','Trucks','Wheels','Bearings','Grip'
+    Quantity        INT             NOT NULL DEFAULT 1,
+
+    PRIMARY KEY (BuildID, ProductID),
+
+    CONSTRAINT fk_component_build
+        FOREIGN KEY (BuildID)    REFERENCES CustomBuilds(BuildID),
+    CONSTRAINT fk_component_product
+        FOREIGN KEY (ProductID)  REFERENCES Products(ProductID),
+    CONSTRAINT chk_component_role
+        CHECK (ComponentRole IN ('Deck','Trucks','Wheels','Bearings','Grip','Accessory'))
+);
+
+
+-- ============================================================
+-- SAMPLE DATA
+-- ============================================================
+
+-- Payment Methods
+INSERT INTO PaymentMethods (MethodName) VALUES
+('GCash'),
+('Credit Card'),
+('PayMaya'),
+('Cash on Delivery'),
+('BPI Online');
+
+-- Sellers
+INSERT INTO Sellers (SellerName, SellerContact, City, Province) VALUES
+('SkateWorld PH',   'skateworldph@gmail.com',   'Quezon City',  'Metro Manila'),
+('BoardStop',       'boardstop@gmail.com',       'Makati City',  'Metro Manila'),
+('Ollie Shop',      'ollieshop@gmail.com',       'Cebu City',    'Cebu'),
+('SkateGear MNL',   'skategearmnl@gmail.com',    'Taguig City',  'Metro Manila'),
+('RampRiders PH',   'rampridersph@gmail.com',    'Pasig City',   'Metro Manila');
+
+-- Categories
+INSERT INTO Categories (CategoryName, Description) VALUES
+('Complete Boards',  'Ready-to-ride complete skateboards'),
+('Decks',            'Skateboard deck boards only'),
+('Trucks',           'Skateboard axle trucks'),
+('Wheels',           'Skateboard wheels'),
+('Bearings',         'Precision wheel bearings'),
+('Footwear',         'Skate shoes and footwear'),
+('Accessories',      'Grip tape, tools, hardware, and extras'),
+('Protective Gear',  'Helmets, pads, and safety equipment'),
+('Apparel',          'Skate-brand clothing and apparel'),
+('Ramps & Rails',    'Portable ramps, grind rails, and obstacles');
+
+-- Products
+INSERT INTO Products (ProductID, ProductName, CategoryID, SellerID, Price, StockQuantity) VALUES
+('P001', 'Powell Peralta Skateboard',       1, 1, 3500.00, 20),
+('P002', 'Independent Trucks 149mm',        3, 1, 1200.00, 35),
+('P003', 'Spitfire Wheels 52mm',             4, 2,  900.00, 50),
+('P004', 'Element Deck 8.0',                 2, 3, 2200.00, 25),
+('P005', 'Bones Reds Bearings',              5, 3,  450.00, 80),
+('P006', 'Vans Sk8-Hi Shoes',                6, 4, 4500.00, 40),
+('P007', 'Diamond Supply Grip Tape',         7, 2,  180.00, 100),
+('P008', 'Thunder Trucks 148mm',             3, 5, 1300.00, 30),
+('P009', 'Ricta Wheels 54mm',                4, 5,  980.00, 45),
+('P010', 'Santa Cruz Deck 8.25',             2, 3, 2400.00, 22),
+('P011', 'Triple Eight Helmet',              8, 4, 1800.00, 15),
+('P012', 'Thrasher Hoodie',                  9, 1, 2100.00, 60),
+('P013', 'Enjoi Deck 7.75',                  2, 3, 2000.00, 18),
+('P014', 'Bones STF Wheels 53mm',            4, 2,  850.00, 55),
+('P015', 'Grizzly Grip Tape',                7, 2,  200.00, 90),
+('P016', 'Krooked Deck 8.5',                 2, 3, 2300.00, 12),
+('P017', 'Venture Trucks 5.25',              3, 5, 1150.00, 28),
+('P018', 'Nike SB Dunk Low',                 6, 4, 5200.00, 20),
+('P019', 'Lakai Shoes Cambridge',            6, 1, 3800.00, 25),
+('P020', 'Portable Grind Rail 120cm',       10, 5, 5500.00,  8);
+
+-- Customers (with real address columns, no CityID)
+INSERT INTO Customers (CustomerID, CustomerName, Email, Phone, Address, City, Province) VALUES
+('C001', 'Juan Dela Cruz',    'juan@email.com',     '09171234567', '12 Mabini St, Brgy. Sta. Mesa',        'Quezon City',     'Metro Manila'),
+('C002', 'Maria Santos',      'maria@email.com',    '09281234567', '88 Ayala Ave, Brgy. Legazpi Village',  'Makati City',     'Metro Manila'),
+('C003', 'Carlo Reyes',       'carlo@email.com',    '09391234567', '5 Colon St, Brgy. Parian',             'Cebu City',       'Cebu'),
+('C004', 'Anna Lim',          'anna@email.com',     '09471234567', '22 Claveria St, Brgy. 3-A',            'Davao City',      'Davao del Sur'),
+('C005', 'Luis Garcia',       'luis@email.com',     '09561234567', '77 Shaw Blvd, Brgy. Wack-Wack',        'Pasig City',      'Metro Manila'),
+('C006', 'Sofia Cruz',        'sofia@email.com',    '09621234567', '3 BGC Ave, Brgy. Fort Bonifacio',      'Taguig City',     'Metro Manila'),
+('C007', 'Marco Villanueva',  'marco@email.com',    '09731234567', '14 Pioneer St, Brgy. Highway Hills',   'Mandaluyong',     'Metro Manila'),
+('C008', 'Elena Ramos',       'elena@email.com',    '09841234567', '9 Iznart St, Brgy. City Proper',       'Iloilo City',     'Iloilo'),
+('C009', 'Diego Torres',      'diego@email.com',    '09951234567', '67 Lacson St, Brgy. Mandalagan',       'Bacolod City',    'Negros Occidental'),
+('C010', 'Isabel Mendoza',    'isabel@email.com',   '09121234568', '30 Capistrano St, Brgy. Divisoria',    'Cagayan de Oro',  'Misamis Oriental');
+
+-- Orders (with shipping snapshot copied from customer)
+INSERT INTO Orders (OrderID, CustomerID, OrderDate, PaymentMethodID, ShippingAddress, ShippingCity, ShippingProvince) VALUES
+('O001', 'C001', '2024-04-01', 1, '12 Mabini St, Brgy. Sta. Mesa',        'Quezon City',     'Metro Manila'),
+('O002', 'C001', '2024-04-02', 2, '12 Mabini St, Brgy. Sta. Mesa',        'Quezon City',     'Metro Manila'),
+('O003', 'C002', '2024-04-03', 1, '88 Ayala Ave, Brgy. Legazpi Village',  'Makati City',     'Metro Manila'),
+('O004', 'C003', '2024-04-04', 3, '5 Colon St, Brgy. Parian',             'Cebu City',       'Cebu'),
+('O005', 'C003', '2024-04-05', 4, '5 Colon St, Brgy. Parian',             'Cebu City',       'Cebu'),
+('O006', 'C004', '2024-04-06', 1, '22 Claveria St, Brgy. 3-A',            'Davao City',      'Davao del Sur'),
+('O007', 'C005', '2024-04-07', 2, '77 Shaw Blvd, Brgy. Wack-Wack',        'Pasig City',      'Metro Manila'),
+('O008', 'C006', '2024-04-08', 5, '3 BGC Ave, Brgy. Fort Bonifacio',      'Taguig City',     'Metro Manila'),
+('O009', 'C007', '2024-04-09', 1, '14 Pioneer St, Brgy. Highway Hills',   'Mandaluyong',     'Metro Manila'),
+('O010', 'C008', '2024-04-10', 3, '9 Iznart St, Brgy. City Proper',       'Iloilo City',     'Iloilo'),
+('O011', 'C009', '2024-04-11', 4, '67 Lacson St, Brgy. Mandalagan',       'Bacolod City',    'Negros Occidental'),
+('O012', 'C010', '2024-04-12', 2, '30 Capistrano St, Brgy. Divisoria',    'Cagayan de Oro',  'Misamis Oriental'),
+('O013', 'C001', '2024-04-13', 1, '12 Mabini St, Brgy. Sta. Mesa',        'Quezon City',     'Metro Manila'),
+('O014', 'C002', '2024-04-14', 2, '88 Ayala Ave, Brgy. Legazpi Village',  'Makati City',     'Metro Manila'),
+('O015', 'C005', '2024-04-15', 1, '77 Shaw Blvd, Brgy. Wack-Wack',        'Pasig City',      'Metro Manila');
+
+-- OrderProducts (was OrderItems)
+INSERT INTO OrderProducts (OrderID, ProductID, Quantity, UnitPrice) VALUES
+('O001', 'P001', 1, 3500.00),
+('O001', 'P002', 2, 1200.00),
+('O002', 'P003', 4,  900.00),
+('O003', 'P004', 1, 2200.00),
+('O003', 'P005', 2,  450.00),
+('O004', 'P006', 1, 4500.00),
+('O005', 'P007', 3,  180.00),
+('O006', 'P008', 2, 1300.00),
+('O006', 'P009', 4,  980.00),
+('O007', 'P010', 1, 2400.00),
+('O008', 'P011', 1, 1800.00),
+('O008', 'P012', 2, 2100.00),
+('O009', 'P013', 1, 2000.00),
+('O009', 'P015', 2,  200.00),
+('O010', 'P014', 4,  850.00),
+('O011', 'P016', 1, 2300.00),
+('O011', 'P017', 2, 1150.00),
+('O012', 'P018', 1, 5200.00),
+('O013', 'P019', 1, 3800.00),
+('O015', 'P020', 1, 5500.00);
+
+-- DeckDesigns (from your Browse/Customize hardcoded data)
+INSERT INTO DeckDesigns (DesignName, CreatorUsername, Tags, Rating) VALUES
+('BirdHouse',    'Ralph_Rondubs12',  'skull,art',       4.9),
+('Akatsuki',     'Neal O. Botay',    'anime,red',       4.9),
+('Serpent Jap',  'ドラゴン',          'japanese,art',    4.8),
+('Warning',      'Gian_gabagax',     'street,bold',     5.0),
+('Phantom',      'Clan_ghostat',     'dark,minimal',    4.6),
+('FireLine',     'sk8r_x',           'flame,bold',      4.5),
+('Neon Ghost',   'Mad.O_Bratty',     'neon,minimal',    4.3),
+('Clan Classic', 'Clan_ghostat',     'classic',         4.4),
+('Dragon Ink',   'ドラゴン',          'japanese',        4.7),
+('Zero Skull',   'sk8r_x',           'skull',           4.8),
+('Akatsuki V2',  'Neal O. Botay',    'anime,dark',      4.7);
+
+-- CustomBuilds (sample — customer C001 saved a build)
+INSERT INTO CustomBuilds (CustomerID, BuildName, BoardShape, BoardSize, WoodColor, DesignID, TruckFinish, TruckSize, WheelSize, BuildPrice)
+VALUES ('C001', 'My Street Setup', 'Classic', 8.25, 'Natural', 1, 'Silver', '5.25"', 52, 3880.00);
+
+-- BuildComponents for that build (deck + trucks + wheels)
+INSERT INTO BuildComponents (BuildID, ProductID, ComponentRole, Quantity) VALUES
+(1, 'P004', 'Deck',   1),
+(1, 'P002', 'Trucks', 1),
+(1, 'P003', 'Wheels', 1);

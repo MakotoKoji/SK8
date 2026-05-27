@@ -1,0 +1,208 @@
+-- ============================================================
+-- SK8 sample database reference
+-- PostgreSQL schema aligned with the Spring Boot BIGSERIAL/JPA pattern.
+--
+-- Manual image note:
+-- Keep product images in SK8_frontend/src/assets.
+-- Store only the asset file name in products.image_name, for example:
+--   TOJI_deck.jpg
+--   Thunder_trucks.jpg
+--   Cal-7_wheels.jpg
+-- The React app resolves those names with import.meta.glob.
+-- ============================================================
+
+DROP TABLE IF EXISTS order_items;
+DROP TABLE IF EXISTS orders;
+DROP TABLE IF EXISTS products;
+DROP TABLE IF EXISTS categories;
+DROP TABLE IF EXISTS payment_methods;
+DROP TABLE IF EXISTS users;
+
+-- ============================================================
+-- Users
+-- Customers are now users so role can power normal/admin pages.
+-- Sellers were removed because products are SK8 shop inventory.
+-- Password values below are placeholders. Create accounts through the app
+-- or replace them with real BCrypt hashes before importing.
+-- ============================================================
+
+CREATE TABLE users (
+    id               BIGSERIAL       PRIMARY KEY,
+    username         VARCHAR(50)     NOT NULL UNIQUE,
+    email            VARCHAR(100)    NOT NULL UNIQUE,
+    password         VARCHAR(255)    NOT NULL,
+    role             VARCHAR(20)     NOT NULL DEFAULT 'USER',
+    full_name        VARCHAR(120),
+    phone            VARCHAR(30),
+    age              INT,
+    delivery_address TEXT,
+    city             VARCHAR(100),
+    province         VARCHAR(100),
+    payment_method   VARCHAR(50),
+    created_at       TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- After registering through the app, make an admin manually:
+-- UPDATE users SET role = 'ADMIN' WHERE username = 'your_admin_username';
+
+INSERT INTO users
+    (username, email, password, role, full_name, phone, age, delivery_address, city, province, payment_method)
+VALUES
+    ('juan',  'juan@email.com',  'replace_with_bcrypt_hash', 'USER',  'Juan Dela Cruz', '09171234567', 21, 'Unit 4, Katipunan Avenue', 'Quezon City', 'Metro Manila', 'GCash'),
+    ('maria', 'maria@email.com', 'replace_with_bcrypt_hash', 'USER',  'Maria Santos',   '09281234567', 24, 'Palm Tower, Ayala Avenue', 'Makati City', 'Metro Manila', 'PayPal'),
+    ('admin', 'admin@sk8.local', 'replace_with_bcrypt_hash', 'ADMIN', 'SK8 Admin',      '09000000000', 25, 'SK8 Warehouse', 'Pasig City', 'Metro Manila', 'GCash');
+
+-- ============================================================
+-- Categories
+-- ============================================================
+
+CREATE TABLE categories (
+    id             BIGSERIAL       PRIMARY KEY,
+    category_name  VARCHAR(100)    NOT NULL UNIQUE,
+    description    TEXT
+);
+
+INSERT INTO categories (category_name, description) VALUES
+    ('Complete Boards', 'Ready-to-ride complete skateboards'),
+    ('Decks',           'Skateboard deck boards only'),
+    ('Trucks',          'Skateboard axle trucks'),
+    ('Wheels',          'Skateboard wheels'),
+    ('Grip Tape',       'Graphic and plain grip tape'),
+    ('Bearings',        'Precision wheel bearings'),
+    ('Footwear',        'Skate shoes and footwear'),
+    ('Apparel',         'Skate-brand clothing and apparel'),
+    ('Protective Gear', 'Helmets, pads, and safety equipment'),
+    ('Ramps & Rails',   'Portable ramps, grind rails, and obstacles');
+
+-- ============================================================
+-- Products
+-- Uses BIGSERIAL id instead of text ids like P001.
+-- image_name must match a file under SK8_frontend/src/assets.
+-- ============================================================
+
+CREATE TABLE products (
+    id              BIGSERIAL       PRIMARY KEY,
+    product_name    VARCHAR(140)    NOT NULL,
+    category_id     BIGINT          NOT NULL REFERENCES categories(id),
+    brand           VARCHAR(100),
+    description     TEXT,
+    price           NUMERIC(10,2)   NOT NULL CHECK (price > 0),
+    stock_quantity  INT             NOT NULL DEFAULT 0,
+    image_name      VARCHAR(255),
+    rating          NUMERIC(2,1)    NOT NULL DEFAULT 4.7,
+    tags            VARCHAR(255),
+    created_at      TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO products
+    (product_name, category_id, brand, description, price, stock_quantity, image_name, rating, tags)
+VALUES
+    ('Toji Graphic Deck 8.25',              2, 'SK8 Customs',  'Anime-inspired maple deck for street and park builds.',        2200.00, 25, 'TOJI_deck.jpg',                  4.9, 'deck,anime,street'),
+    ('Supreme Crow Deck 8.0',               2, 'Crow Lab',      'Bold crow graphic deck with a crisp pop feel.',                2400.00, 18, 'Supreme-crow_Deck.jpg',          4.8, 'deck,graphic,bold'),
+    ('Northside Maple Deck 8.125',          2, 'Northside',     'Clean maple deck for everyday technical skating.',             2100.00, 22, 'Northside_deck.jpg',             4.7, 'deck,maple,street'),
+    ('Cyberpunk Hacker Deck 8.5',           2, 'Night City',    'Wide deck with neon cyberpunk artwork.',                       2500.00, 12, 'cyberpunk-hacker_deck.jpg',      4.8, 'deck,neon,wide'),
+    ('Rose Graphic Deck 8.0',               2, 'Rose Supply',   'Floral graphic deck with a smooth concave profile.',           2300.00, 15, 'Rose_deck (2).jpg',              4.6, 'deck,rose,graphic'),
+    ('Independent Silver Trucks 149mm',     3, 'Independent',   'Classic stable trucks for all-around setups.',                 1200.00, 35, 'trucks.jpg',                     4.8, 'trucks,silver,street'),
+    ('Thunder Trucks 148mm',                3, 'Thunder',       'Light responsive trucks for technical skating.',               1300.00, 30, 'Thunder_trucks.jpg',             4.9, 'trucks,light,technical'),
+    ('Purple Hollow Trucks 5.25',           3, 'SK8 Customs',   'Purple finish trucks for a louder custom look.',               1250.00, 20, 'Purple_trucks.jpg',              4.6, 'trucks,purple,custom'),
+    ('Gold Independent Trucks 149mm',       3, 'Independent',   'Gold finish trucks with a durable grind feel.',                1450.00, 16, 'gold-independent_tucks.jpg',     4.7, 'trucks,gold,premium'),
+    ('Chronical 52mm Wheels',               4, 'Chronical',     'Street wheels with fast slide control.',                        900.00, 50, 'chonical-52_wheels.jpg',          4.7, 'wheels,52mm,street'),
+    ('Cal-7 52mm Wheels',                   4, 'Cal-7',         'Balanced wheel set for park and street skating.',               850.00, 55, 'Cal-7_wheels.jpg',                4.6, 'wheels,park,street'),
+    ('Pero 54mm Cruiser Wheels',            4, 'Pero',          'Soft cruiser wheels for smoother city rides.',                  980.00, 45, 'pero_wheels.jpg',                 4.7, 'wheels,54mm,cruiser'),
+    ('Ugin WAE 56mm Wheels',                4, 'Ugin',          'Larger wheels for bowls, transition, and rougher concrete.',    1050.00, 28, 'Ugin-wae_wheels.jpg',            4.8, 'wheels,56mm,bowl'),
+    ('Warrior Graphic Grip Tape',           5, 'Warrior',       'Graphic grip tape with strong board feel.',                     220.00, 90, 'Warrior_griptape.jpg',            4.6, 'grip,graphic'),
+    ('Susanoo Mask Grip Tape',              5, 'SK8 Customs',   'Anime mask grip tape for statement decks.',                     240.00, 80, 'susanoo-mask_griptape.jpg',       4.8, 'grip,anime'),
+    ('Spitfire Classic Grip Tape',          5, 'Spitfire',      'Clean classic grip tape with dependable grit.',                 200.00, 100,'spitfire_griptape.jpg',           4.5, 'grip,classics'),
+    ('Harith Graphic Grip Tape',            5, 'Harith',        'Graphic grip option for custom builds.',                        230.00, 70, 'harith_griptape.jpg',             4.5, 'grip,graphic'),
+    ('Breaking Bad Grip Tape',              5, 'SK8 Customs',   'Pop-culture graphic grip tape.',                                250.00, 60, 'breakingbad_griptape-1.jpg',      4.7, 'grip,pop-culture'),
+    ('Anime Graphic Grip Tape',             5, 'SK8 Customs',   'Anime-styled grip tape for custom deck builds.',                250.00, 65, 'anime-graphic_griptape(1).jpg',   4.7, 'grip,anime'),
+    ('Bones Reds Bearings',                 6, 'Bones',         'Reliable bearings for fast daily skating.',                     450.00, 80, NULL,                             4.8, 'bearings,fast'),
+    ('Triple Eight Helmet',                 9, 'Triple Eight',  'Protective helmet for street, park, and cruising.',             1800.00, 15, NULL,                             4.6, 'helmet,safety'),
+    ('Portable Grind Rail 120cm',          10, 'RampRiders PH', 'Portable rail for driveway practice.',                         5500.00, 8,  NULL,                             4.5, 'rail,practice');
+
+-- ============================================================
+-- Payment Methods
+-- Users may also store a preferred payment_method on their profile.
+-- ============================================================
+
+CREATE TABLE payment_methods (
+    id           BIGSERIAL     PRIMARY KEY,
+    method_name  VARCHAR(50)   NOT NULL UNIQUE
+);
+
+INSERT INTO payment_methods (method_name) VALUES
+    ('GCash'),
+    ('PayPal'),
+    ('Credit Card'),
+    ('Maya'),
+    ('Cash on Delivery');
+
+-- ============================================================
+-- Orders
+-- One table supports both custom-board checkout and cart checkout.
+-- Custom build details are nullable for product-only orders.
+-- ============================================================
+
+CREATE TABLE orders (
+    id                         BIGSERIAL       PRIMARY KEY,
+    user_id                    BIGINT          NOT NULL REFERENCES users(id),
+    contact_name               VARCHAR(120),
+    phone                      VARCHAR(30),
+    delivery_address           TEXT            NOT NULL,
+    payment_method             VARCHAR(50),
+    notification_message        TEXT,
+
+    shape                      VARCHAR(40),
+    board_size                 NUMERIC(4,2),
+    wood_color                 VARCHAR(40),
+    wood_label                 VARCHAR(80),
+    truck_finish               VARCHAR(80),
+    truck_label                VARCHAR(80),
+    truck_size                 VARCHAR(20),
+    wheel_size                 INT,
+    uploaded_image             TEXT,
+    design_image_url           TEXT,
+
+    unit_price                 NUMERIC(10,2)   NOT NULL DEFAULT 0,
+    quantity                   INT             NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    total_price                NUMERIC(10,2)   NOT NULL DEFAULT 0,
+    status                     VARCHAR(30)     NOT NULL DEFAULT 'PENDING',
+    estimated_delivery_start   DATE,
+    estimated_delivery_end     DATE,
+    created_at                 TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at                 TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================================
+-- Order Items
+-- Used by cart checkout. Snapshot product details are kept even if the
+-- product price/name changes later.
+-- ============================================================
+
+CREATE TABLE order_items (
+    id             BIGSERIAL       PRIMARY KEY,
+    order_id       BIGINT          NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    product_id     BIGINT          REFERENCES products(id),
+    product_name   VARCHAR(140)    NOT NULL,
+    category_name  VARCHAR(100),
+    image_name     VARCHAR(255),
+    quantity       INT             NOT NULL CHECK (quantity > 0),
+    unit_price     NUMERIC(10,2)   NOT NULL,
+    line_total     NUMERIC(10,2)   NOT NULL
+);
+
+-- Sample product order
+INSERT INTO orders
+    (user_id, contact_name, phone, delivery_address, payment_method, notification_message,
+     unit_price, quantity, total_price, status, estimated_delivery_start, estimated_delivery_end)
+VALUES
+    (1, 'Juan Dela Cruz', '09171234567', 'Unit 4, Katipunan Avenue, Quezon City',
+     'GCash', 'Order received. We will notify you when it ships.',
+     4600.00, 2, 4600.00, 'BUILDING', CURRENT_DATE + INTERVAL '5 days', CURRENT_DATE + INTERVAL '8 days');
+
+INSERT INTO order_items
+    (order_id, product_id, product_name, category_name, image_name, quantity, unit_price, line_total)
+VALUES
+    (1, 1, 'Toji Graphic Deck 8.25', 'Decks', 'TOJI_deck.jpg', 1, 2200.00, 2200.00),
+    (1, 6, 'Independent Silver Trucks 149mm', 'Trucks', 'trucks.jpg', 2, 1200.00, 2400.00);
